@@ -17,7 +17,7 @@
       </el-row>
     </el-form>
 
-    <el-table :data="tableData" :span="24">
+    <el-table :data="paginatedTableData" :span="24">
       <el-table-column label="序号" align="center" width="80" prop="id">
         <template #default="scope">
           {{ (queryParams.pageNum - 1) * queryParams.pageSize + scope.$index + 1 }}
@@ -60,8 +60,9 @@
       </el-table-column>
     </el-table>
 
-    <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum"
-      v-model:limit="queryParams.pageSize" @pagination="getList" />
+    <el-pagination v-model:current-page="queryParams.pageNum" v-model:page-size="queryParams.pageSize"
+      :page-sizes="[2, 10, 15, 20]" :total="total" layout="total, sizes, prev, pager, next, jumper"
+      @size-change="handleSizeChange" @current-change="handleCurrentChange" />
 
     <!-- 添加或修改弹窗 -->
     <el-dialog v-model="centerDialogVisible" :title="title" width="500" align-center>
@@ -81,11 +82,11 @@
 
         <el-form-item label="性别" prop="sex">
           <el-radio-group v-model="form.sex">
-            <el-radio label="男">男</el-radio>
-            <el-radio label="女">女</el-radio>
+            <el-radio :label="1">男</el-radio>
+            <el-radio :label="0">女</el-radio>
           </el-radio-group>
         </el-form-item>
-        <el-form-item label="年龄" prop="age"   >
+        <el-form-item label="年龄" prop="age">
           <el-input v-model="form.age" />
         </el-form-item>
         <el-form-item label="身高" prop="height">
@@ -97,20 +98,8 @@
         <el-form-item label="理想体重" prop="idealWeight">
           <el-input v-model="form.idealWeight" />
         </el-form-item>
-        <el-form-item label="健身爱好" prop="fitnessHobby"  >
+        <el-form-item label="健身爱好" prop="fitnessHobby">
           <el-input v-model="form.fitnessHobby" />
-        </el-form-item>
-        <el-form-item label="本周运动次数" prop="weeklyExercise">
-          <el-input v-model="form.weeklyExercise" />
-        </el-form-item>
-        <el-form-item label="连续运动天数" prop="continuousDays">
-          <el-input v-model="form.continuousDays" />
-        </el-form-item>
-        <el-form-item label="消耗卡路里数" prop="caloriesBurned">
-          <el-input v-model="form.caloriesBurned" />
-        </el-form-item>
-        <el-form-item label="运动总时长" prop="workoutTime">
-          <el-input v-model="form.workoutTime" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -123,63 +112,17 @@
   </div>
 
   <!-- 详情弹窗 -->
-    <UserInfo 
-    v-model="infoDialogVisible" 
-    :form="form" 
-    :fitness-data="currentFitnessData" 
-  />
+  <UserInfo v-model="infoDialogVisible" :form="form" />
 </template>
 
 <script setup name="Info" lang="ts">
-import { ref, reactive } from 'vue'
+import { ref, reactive, onMounted, computed } from 'vue'
 import UserInfo from '@/views/user/components/UserInfo.vue'
 import { Search, Refresh, Plus } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
-
-// 用户类型定义
-interface User {
-  userId?: string
-  nickname: string
-  phone: string
-  address: string
-  registerTime?: string
-  loginTime?: string
-  status?: string
-  sex?: string
-  age?: number
-  avatar?: string
-  height?: string
-  weight?: string
-  bmi?: string
-  bodyType?: string
-  idealWeight?: string
-  fitnessHobby?: string
-  weeklyExercise?: number
-  continuousDays?: number
-  caloriesBurned?: number
-  workoutTime?: number
-}
-
-// 健身数据接口定义
-interface FitnessData {
-  weeklyExercise: number; // 本周运动次数
-  monthlyGoal: number;    // 月度目标
-  monthlyCompleted: number; // 已完成
-  continuousDays: number; // 连续运动天数
-  caloriesBurned: number; // 本周消耗卡路里
-  workoutTime: number;    // 本周运动时长(分钟)
-}
-
-// 新增健身数据状态
-const currentFitnessData = ref<FitnessData>({
-  weeklyExercise: 0,
-  monthlyGoal: 0,
-  monthlyCompleted: 0,
-  continuousDays: 0,
-  caloriesBurned: 0,
-  workoutTime: 0
-})
+import type { User } from '@/types/user'
+import { getUserListService, addUserService, updateUserService, deleteUserService, getUserDetailService, resetPasswordService, getUserListByNameService } from '@/api/userApi'
 
 // 状态管理
 const centerDialogVisible = ref(false)
@@ -191,7 +134,7 @@ const title = ref('')
 // 查询参数
 const queryParams = ref({
   pageNum: 1,
-  pageSize: 10,
+  pageSize: 2,
   name: null,
 })
 
@@ -200,7 +143,6 @@ const form = reactive<User>({
   nickname: '',
   phone: '',
   address: '',
-
   sex: '',
   age: undefined,
   height: '',
@@ -209,10 +151,13 @@ const form = reactive<User>({
   bodyType: '',
   idealWeight: '',
   fitnessHobby: '',
-  weeklyExercise: undefined,
-  continuousDays: undefined,
-  caloriesBurned: undefined,
-  workoutTime: undefined,
+  continuousDays: 0,
+  caloriesBurned: 0,
+  workoutTime: 0,
+  weeklyExercise: 0,
+  monthlyGoal: 0,
+  monthlyCompleted: 0,
+  userId: '',
 })
 
 // 表单验证规则
@@ -233,79 +178,16 @@ const rules = reactive<FormRules<User>>({
   idealWeight: [{ required: true, message: '请输入理想体重', trigger: 'blur' }]
 })
 
-// 模拟表格数据
-const tableData: User[] = [
-  {
-    userId: '2000553335',
-    nickname: 'Tom',
-    phone: '13800000000',
-    address: '北京市海淀区',
-    loginTime: '2023-05-03 12:00:00',
-    registerTime: '2023-05-03',
-    status: '0',
-    sex: '1', // 1-男 0-女
-    age: 28,
-    avatar: 'https://cube.elemecdn.com/3/7c/3ea6beec643bed48b94671f6b6738db6.png',
-    height: '182cm',
-    weight: '70kg',
-    bmi: '22.8',
-    bodyType: '正常',
-    idealWeight: '70kg',
-    fitnessHobby: '跑步',
-  },
-  {
-    userId: '2000553336',
-    nickname: 'Jerry',
-    phone: '13855552000',
-    address: '北京市朝阳区',
-    loginTime: '2023-05-03 14:30:00',
-    registerTime: '2023-05-02',
-    status: '0',
-    sex: '0',
-    age: 25,
-    avatar: 'https://cube.elemecdn.com/9/c2/f0ee8a3c7c7c51a5ced5db145fa50jpeg.jpeg',
-    height: '165cm',
-    weight: '50kg',
-    bmi: '18.4',
-    bodyType: '偏瘦',
-    idealWeight: '55kg',
-    fitnessHobby: '瑜伽',
-  },
-]
-
-// 模拟健身数据映射表
-const fitnessDataMap: Record<string, FitnessData> = {
-  '2000553335': {
-    weeklyExercise: 4,
-    monthlyGoal: 15,
-    monthlyCompleted: 9,
-    continuousDays: 7,
-    caloriesBurned: 3200,
-    workoutTime: 240
-  },
-  '2000553336': {
-    weeklyExercise: 3,
-    monthlyGoal: 12,
-    monthlyCompleted: 8,
-    continuousDays: 5,
-    caloriesBurned: 1800,
-    workoutTime: 180
-  }
-}
-
-
 // 详情功能
-const handleInfo = (row: User) => {
+const handleInfo = async (row: User) => {
   infoDialogVisible.value = true
-  Object.assign(form, JSON.parse(JSON.stringify(row)))
-  // 加载对应用户的健身数据
-  currentFitnessData.value = fitnessDataMap[row.userId as string] || {
-    weeklyExercise: 0,
-    monthlyGoal: 0,
-    monthlyCompleted: 0,
-    continuousDays: 0,
-    caloriesBurned: 0,
-    workoutTime: 0
+  try {
+    const response = await getUserDetailService(row.userId as string)
+    Object.assign(form, response.data.data)
+  } catch (error) {
+    console.error('获取用户详情失败:', error)
+    ElMessage.error('获取用户详情失败，请稍后重试')
+    return
   }
 }
 
@@ -320,23 +202,7 @@ const handleAdd = () => {
 const handleEdit = (row: User) => {
   centerDialogVisible.value = true
   title.value = '修改用户'
-  // 深拷贝行数据到表单
   Object.assign(form, JSON.parse(JSON.stringify(row)))
-    // 加载健身数据
-  const fitnessData = fitnessDataMap[row.userId as string] || {
-    weeklyExercise: 0,
-    monthlyGoal: 0,
-    monthlyCompleted: 0,
-    continuousDays: 0,
-    caloriesBurned: 0,
-    workoutTime: 0
-  }
-  
-  // 将健身数据赋值到表单
-  form.weeklyExercise = fitnessData.weeklyExercise
-  form.continuousDays = fitnessData.continuousDays
-  form.caloriesBurned = fitnessData.caloriesBurned
-  form.workoutTime = fitnessData.workoutTime
 }
 
 // 提交表单（新增/修改）
@@ -346,23 +212,23 @@ const submitForm = async () => {
     await infoRef.value.validate()
     if (form.userId) {
       // 修改现有用户
-      const index = tableData.findIndex(item => item.userId === form.userId)
-      if (index !== -1) {
-        tableData[index] = { ...tableData[index], ...form }
-      }
-      console.log('修改用户:', form)
+      await updateUserService(form.userId, {
+        ...form
+      })
+
       ElMessage.success('修改成功')
     } else {
       // 新增用户
-      const newUser = { 
-        ...form, 
-        userId: `2000${Date.now().toString().slice(-6)}`,
-        registerTime: new Date().toLocaleDateString(),
-        status: '0' // 默认状态为正常
+      try {
+        await addUserService({
+          ...form
+        })
+        ElMessage.success('新增成功')
+      } catch (error) {
+        console.error('新增用户失败:', error)
+        ElMessage.error('新增用户失败，请稍后重试')
+        return
       }
-      tableData.unshift(newUser)
-      console.log('新增用户:', newUser)
-      ElMessage.success('新增成功')
     }
     centerDialogVisible.value = false
     getList()
@@ -386,49 +252,100 @@ const resetForm = () => {
   form.bodyType = ''
   form.idealWeight = ''
   form.fitnessHobby = ''
-  form.weeklyExercise = undefined
-  form.continuousDays = undefined
-  form.caloriesBurned = undefined
-  form.workoutTime = undefined
   infoRef.value?.resetFields()
 }
 
 // 删除功能
-const handleDelete = (row: User) => {
-  const index = tableData.findIndex(item => item.userId === row.userId)
+const handleDelete = async (row: User) => {
+  const index = tableData.value.findIndex(item => item.userId === row.userId)
   if (index !== -1) {
-    tableData.splice(index, 1)
+    tableData.value.splice(index, 1)
   }
-  console.log(`用户${row.userId}已删除`)
-  ElMessage.success('删除成功')
+  try {
+    await deleteUserService(row.userId as string)
+    console.log(`用户${row.userId}已删除`)
+    ElMessage.success('删除成功')
+  } catch (error) {
+    console.error('删除用户失败:', error)
+    ElMessage.error('删除用户失败，请稍后重试')
+    return
+  }
 }
 
 
 // 重置密码功能
-const handleResetPassword = (row: User) => {
-  console.log(`用户${row.userId}密码已重置为123456`)
-  ElMessage.success('密码已重置为123456')
+const handleResetPassword = async (row: User) => {
+  try {
+    await resetPasswordService(row.userId as string)
+    ElMessage.success('密码已重置为123456')
+  } catch (error) {
+    console.error('重置密码失败:', error)
+    ElMessage.error('重置密码失败，请稍后重试')
+    return
+  }
 }
+
+
+const tableData = ref<User[]>([])
+
+// 计算当前页应该显示的数据 - 前端分页实现
+const paginatedTableData = computed(() => {
+  // 前端分页逻辑：从完整数据中截取当前页的数据
+  const startIndex = (queryParams.value.pageNum - 1) * queryParams.value.pageSize
+  const endIndex = startIndex + queryParams.value.pageSize
+  return tableData.value.slice(startIndex, endIndex)
+})
 
 // 刷新列表
 const getList = async () => {
-  console.log('刷新列表')
+  try {
+    const response = await getUserListService()
+    tableData.value = response.data.data || []
+    if (response.data.total !== undefined) {
+      total.value = response.data.total
+    }
+    total.value = tableData.value.length
+  } catch (error) {
+    console.error('获取用户列表失败:', error)
+  }
+}
+
+// 分页处理函数
+const handleSizeChange = (size: number) => {
+  queryParams.value.pageSize = size
+  queryParams.value.pageNum = 1
+}
+
+const handleCurrentChange = (current: number) => {
+  queryParams.value.pageNum = current
 }
 
 // 搜索功能
-const handleQuery = () => {
-  console.log('搜索:', queryParams.value)
+const handleQuery = async () => {
+  try {
+    const response = await getUserListByNameService(queryParams.value.name || '')
+    tableData.value = response.data.data || []
+    queryParams.value.pageNum = 1
+    total.value = tableData.value.length
+  } catch (error) {
+    console.error('根据姓名查询用户列表失败:', error)
+  }
 }
 
 // 重置功能
 const resetQuery = () => {
   queryParams.value.name = null
-  console.log('重置搜索条件')
+  queryParams.value.pageNum = 1
+  getList()
 }
 
 const cancel = () => {
   centerDialogVisible.value = false
 }
+
+onMounted(() => {
+  getList()
+})
 </script>
 
 <style scoped>
@@ -440,5 +357,10 @@ const cancel = () => {
   display: flex;
   justify-content: space-between;
   margin-bottom: 10px;
+}
+
+.el-pagination {
+  margin-top: 20px;
+  justify-content: flex-end;
 }
 </style>
